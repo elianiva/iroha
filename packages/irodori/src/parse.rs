@@ -386,7 +386,8 @@ impl Builder {
             self.slot = Slot::Block;
             return;
         }
-        if size > 10.0 && first == '●' {
+        // Culture columns follow the activities; a `●` inside an activity is a bullet in a picture.
+        if size > 10.0 && first == '●' && !matches!(self.mode, Mode::Activity) {
             self.mode = Mode::Notes;
             self.notes.push(Note { kind: "column".into(), title: t.slice(1, t.len()), ..Default::default() });
             self.slot = Slot::Block;
