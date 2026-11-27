@@ -50,7 +50,7 @@ fn split_id(l: &Line) -> Vec<Line> {
     vec![head, rest]
 }
 
-/// A speaker label such as `西村 ：` or `Ａ：`: the speaker and the char index just after the colon.
+/// A speaker label such as `西村 ：`, `同僚１：` or `Ａ：`: the speaker and the char index just after the colon.
 fn speaker_of(l: &Line) -> Option<(String, usize)> {
     if l.size < 9.5 {
         return None;
@@ -59,7 +59,7 @@ fn speaker_of(l: &Line) -> Option<(String, usize)> {
     let chars: Vec<char> = t.chars().collect();
     let p = chars.iter().position(|c| *c == '：')?;
     let name: String = chars[..p].iter().collect();
-    let ok = (1..=4).contains(&p) && name.chars().all(|c| c.is_alphabetic() && !c.is_ascii());
+    let ok = (1..=4).contains(&p) && name.chars().all(|c| (c.is_alphabetic() || ('０'..='９').contains(&c)) && !c.is_ascii());
     ok.then(|| (name, p + 1))
 }
 
