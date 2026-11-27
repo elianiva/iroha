@@ -67,6 +67,9 @@ fn sections(lesson: &Value) -> Vec<Value> {
     if count(&lesson["kanji"], "words") > 0 {
         out.push(json!({ "id": "kanji", "kind": "kanji" }));
     }
+    if count(&lesson["kana"], "parts") > 0 {
+        out.push(json!({ "id": "kana", "kind": "kana" }));
+    }
     if count(lesson, "notes") > 0 {
         out.push(json!({ "id": "grammar", "kind": "grammar" }));
     }

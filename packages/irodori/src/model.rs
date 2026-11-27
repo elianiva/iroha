@@ -138,6 +138,8 @@ pub struct Lesson {
     /// Listening scripts printed at the end of the book, one per audio track.
     pub scripts: Vec<Dialogue>,
     pub kanji: Kanji,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub kana: Option<Kana>,
     pub notes: Vec<Note>,
 }
 
@@ -252,6 +254,50 @@ pub struct Kanji {
     pub words: Vec<Text>,
     /// Practice sentences; a dialogue sentence has its lines joined by `\n`.
     pub sentences: Vec<Text>,
+}
+
+/// The starter book's hiragana or katakana pages, printed where other lessons have kanji words.
+#[derive(Debug, Default, Serialize)]
+pub struct Kana {
+    /// `hiragana` or `katakana`.
+    pub script: String,
+    pub parts: Vec<KanaPart>,
+}
+
+#[derive(Debug, Default, Serialize)]
+pub struct KanaPart {
+    pub number: u32,
+    pub instruction: Text,
+    pub instruction_en: String,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub audio: Vec<String>,
+    pub charts: Vec<KanaChart>,
+    /// Notes beside the charts, such as how to type a sound.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub body: Vec<Block>,
+}
+
+/// A grid of kana, or a numbered list of words, with the romaji printed under each.
+#[derive(Debug, Default, Serialize)]
+pub struct KanaChart {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub title: Option<Text>,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub title_en: String,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub audio: Vec<String>,
+    /// Grid rows. `None` is an empty cell, so the columns line up; a word list is one row.
+    pub rows: Vec<Vec<Option<KanaCell>>>,
+}
+
+#[derive(Debug, Default, Clone, Serialize)]
+pub struct KanaCell {
+    pub kana: String,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub romaji: String,
+    /// Marked `＊` in the book: rarely used.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub rare: bool,
 }
 
 #[derive(Debug, Default, Clone, Serialize)]

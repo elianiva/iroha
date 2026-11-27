@@ -11,6 +11,10 @@ static ID_ONLY: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^\d\d-\d\d$").un
 static ACTIVITY: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^(\d+)\.").unwrap());
 static TASK: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^[(（]\s*(\d+)\s*[)）]\s*").unwrap());
 static CAN_DO: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^(\d\d)(\D.*)?$").unwrap());
+/// A numbered step on the kana pages: `1聞いて言いましょう。`.
+static KANA_PART: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^(\d)\s*(\S)").unwrap());
+/// One romaji syllable: consonants up to a vowel, or a final `n`.
+static SYLLABLE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"[^aeiou]*[aeiou]|n").unwrap());
 /// The CEFR level printed beside a can-do statement in the pre-intermediate book.
 static LEVEL: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^([AB][12])(?:\s+|$|[^\x00-\x7f])").unwrap());
 static EXAMPLE: LazyLock<Regex> = LazyLock::new(|| {
@@ -191,6 +195,7 @@ enum Mode {
     Front,
     Activity,
     Kanji,
+    Kana,
     Notes,
     Scripts,
 }
@@ -229,6 +234,114 @@ struct Builder {
     mono: Option<Dialogue>,
     /// Lines of `◆` reference notes, keyed by note index, for table parsing.
     ref_lines: Vec<(usize, crate::reference::RLine)>,
+    kana: Option<Kana>,
+    /// The charts of each kana part, still as placed cells.
+    kana_grids: Vec<Vec<KanaGrid>>,
+    /// Track ids printed above the next kana chart.
+    kana_ids: Vec<String>,
+}
+
+/// A kana chart while it is read: each cell with its baseline and centre.
+#[derive(Default)]
+struct KanaGrid {
+    chart: KanaChart,
+    /// A numbered word list, not a grid of single sounds.
+    words: bool,
+    cells: Vec<(f32, f32, KanaCell)>,
+}
+
+impl KanaGrid {
+    /// Gives the romaji printed under a row to the row's cells, left to right.
+    fn romaji(&mut self, y: f32, s: &str) {
+        let parts: Vec<&str> = if self.words { vec![s] } else { SYLLABLE.find_iter(s).map(|m| m.as_str()).collect() };
+        let mut open: Vec<usize> = (0..self.cells.len()).filter(|&i| self.cells[i].0 > y && self.cells[i].0 - y < 16.0 && self.cells[i].2.romaji.is_empty()).collect();
+        open.sort_by(|&a, &b| self.cells[a].1.total_cmp(&self.cells[b].1));
+        for (i, p) in open.into_iter().zip(parts) {
+            self.cells[i].2.romaji = p.to_string();
+        }
+    }
+
+    /// Rows top to bottom. Grid cells go to the nearest column, found by clustering the centres.
+    fn finish(mut self) -> KanaChart {
+        if self.words {
+            self.cells.sort_by(|a, b| a.1.total_cmp(&b.1));
+            self.chart.rows = vec![self.cells.into_iter().map(|c| Some(c.2)).collect()];
+            return self.chart;
+        }
+        let mut xs: Vec<f32> = self.cells.iter().map(|c| c.1).collect();
+        xs.sort_by(f32::total_cmp);
+        let mut cols: Vec<Vec<f32>> = Vec::new();
+        for x in xs {
+            match cols.last_mut() {
+                Some(c) if x - c[c.len() - 1] < 14.0 => c.push(x),
+                _ => cols.push(vec![x]),
+            }
+        }
+        let centres: Vec<f32> = cols.iter().map(|c| c.iter().sum::<f32>() / c.len() as f32).collect();
+        self.cells.sort_by(|a, b| b.0.total_cmp(&a.0).then(a.1.total_cmp(&b.1)));
+        let mut rows: Vec<(f32, Vec<Option<KanaCell>>)> = Vec::new();
+        for (y, x, cell) in self.cells {
+            if rows.last().is_none_or(|r| r.0 - y > 3.0) {
+                rows.push((y, vec![None; centres.len()]));
+            }
+            let col = (0..centres.len()).min_by(|&a, &b| (centres[a] - x).abs().total_cmp(&(centres[b] - x).abs())).unwrap_or(0);
+            let row = &mut rows.last_mut().unwrap().1;
+            match row[col] {
+                None => row[col] = Some(cell),
+                Some(_) => row.push(Some(cell)),
+            }
+        }
+        self.chart.rows = rows.into_iter().map(|r| r.1).collect();
+        self.chart
+    }
+}
+
+/// Splits a line of chart kana into cells, each with its centre. A small kana joins the one before
+/// it (`きゃ`), and `＊` marks the cell before it as rare. Glyphs are spread evenly over the line.
+fn kana_cells(s: &str, x: f32, w: f32) -> Vec<(f32, KanaCell)> {
+    let chars: Vec<char> = s.chars().collect();
+    let step = w / chars.len().max(1) as f32;
+    let mut out: Vec<(f32, KanaCell, usize)> = Vec::new();
+    for (i, &c) in chars.iter().enumerate() {
+        let at = x + (i as f32 + 0.5) * step;
+        match c {
+            '＊' => {
+                if let Some(last) = out.last_mut() {
+                    last.1.rare = true;
+                }
+            }
+            c if c.is_whitespace() => {}
+            'ぁ' | 'ぃ' | 'ぅ' | 'ぇ' | 'ぉ' | 'ゃ' | 'ゅ' | 'ょ' | 'ァ' | 'ィ' | 'ゥ' | 'ェ' | 'ォ' | 'ャ' | 'ュ' | 'ョ' if !out.is_empty() => {
+                let last = out.last_mut().unwrap();
+                last.1.kana.push(c);
+                last.0 += at;
+                last.2 += 1;
+            }
+            c => out.push((at, KanaCell { kana: c.into(), ..Default::default() }, 1)),
+        }
+    }
+    out.into_iter().map(|(sum, cell, n)| (sum / n as f32, cell)).collect()
+}
+
+/// Splits `①おばあさん②おじいさん` into numbered words.
+fn kana_words(s: &str) -> Vec<(f32, KanaCell)> {
+    let mut out: Vec<(f32, KanaCell)> = Vec::new();
+    for c in s.chars() {
+        if ('①'..='⑳').contains(&c) {
+            out.push(((c as u32 - '①' as u32) as f32, KanaCell::default()));
+        } else if let Some(last) = out.last_mut() {
+            match c {
+                '＊' => last.1.rare = true,
+                c if c.is_whitespace() => {}
+                c => last.1.kana.push(c),
+            }
+        }
+    }
+    out
+}
+
+fn is_kana(c: char) -> bool {
+    matches!(c, '\u{3041}'..='\u{3096}' | '\u{30a1}'..='\u{30fa}' | 'ー')
 }
 
 fn join(dst: &mut String, add: &str) {
@@ -367,6 +480,13 @@ impl Builder {
             self.slot = Slot::None;
             return;
         }
+        if size > 14.0 && (s.contains("ひらがなのことば") || s.contains("カタカナのことば")) {
+            self.mode = Mode::Kana;
+            self.slot = Slot::None;
+            let script = if s.contains("ひらがな") { "hiragana" } else { "katakana" };
+            self.kana = Some(Kana { script: script.into(), parts: vec![] });
+            return;
+        }
         if s.contains("漢字のことば") && size > 14.0 {
             self.mode = Mode::Kanji;
             self.slot = Slot::None;
@@ -424,6 +544,7 @@ impl Builder {
             }
             Mode::Notes => self.note_line(t, size),
             Mode::Kanji => self.kanji_line(t, size),
+            Mode::Kana => self.kana_line(t, size, x, at.1),
             Mode::Activity => self.activity_line(t, size, x, at),
         }
     }
@@ -442,6 +563,90 @@ impl Builder {
                 last.push(&t);
             }
         }
+    }
+
+    /// The kana pages: numbered parts holding charts, word lists and notes.
+    fn kana_line(&mut self, t: Text, size: f32, x: f32, y: f32) {
+        let Some(kana) = self.kana.as_mut() else { return };
+        let s = t.text.trim().to_string();
+        if ID_ONLY.is_match(&s) {
+            self.kana_ids.push(s);
+            return;
+        }
+        if (11.0..12.5).contains(&size) {
+            if let Some(c) = KANA_PART.captures(&s) {
+                let start = ci(&s, c.get(2).unwrap().start());
+                kana.parts.push(KanaPart {
+                    number: c[1].parse().unwrap_or(0),
+                    instruction: strip_ids(&t.slice(start, t.len())),
+                    audio: ID.find_iter(&s).map(|m| m.as_str().to_string()).collect(),
+                    ..Default::default()
+                });
+                self.kana_grids.push(vec![]);
+                self.slot = Slot::Instr;
+                return;
+            }
+        }
+        let (Some(part), Some(grids)) = (kana.parts.last_mut(), self.kana_grids.last_mut()) else { return };
+        // Romaji sits under each chart row; the bigger Latin letters are row and column headings.
+        if (9.5..10.5).contains(&size) && s.chars().all(|c| c.is_ascii_lowercase()) {
+            if let Some(g) = grids.last_mut() {
+                g.romaji(y, &s);
+            }
+            return;
+        }
+        if size >= 12.0 && s.chars().all(|c| c.is_ascii_alphabetic() || c.is_whitespace() || c == '＊') {
+            return;
+        }
+        if s.starts_with('【') {
+            let (ja, en) = strip_ids(&t).split_en();
+            let title = ja.slice(1, ja.len());
+            let mut audio: Vec<String> = ID.find_iter(&s).map(|m| m.as_str().to_string()).collect();
+            audio.splice(0..0, self.kana_ids.drain(..));
+            let chart = KanaChart {
+                title: Some(title),
+                title_en: en.unwrap_or_default().trim_end_matches(['】', ' ']).trim().to_string(),
+                audio,
+                rows: vec![],
+            };
+            grids.push(KanaGrid { chart, ..Default::default() });
+            self.slot = Slot::None;
+            return;
+        }
+        let first = s.chars().next().unwrap_or(' ');
+        let words = ('①'..='⑳').contains(&first);
+        let cells = words || s.chars().all(|c| is_kana(c) || c == '＊' || c.is_whitespace());
+        if size >= 12.0 && cells {
+            // Track ids above the row start a chart; a titled chart waits for its first row.
+            let reuse = self.kana_ids.is_empty() && grids.last().is_some_and(|g| g.cells.is_empty() || g.words == words);
+            if !reuse {
+                let chart = KanaChart { audio: self.kana_ids.drain(..).collect(), ..Default::default() };
+                grids.push(KanaGrid { chart, words, ..Default::default() });
+            }
+            let g = grids.last_mut().unwrap();
+            g.words = words;
+            let placed = if words { kana_words(&s) } else { kana_cells(&t.text, x, self.line_w) };
+            g.cells.extend(placed.into_iter().map(|(cx, cell)| (y, cx, cell)));
+            self.slot = Slot::None;
+            return;
+        }
+        // Short English tails such as `in 1.` are too short for `is_en`.
+        if is_en(&t) || s.is_ascii() {
+            match self.slot {
+                Slot::Instr => join(&mut part.instruction_en, &s),
+                // Captions of side-by-side columns share a baseline, so take the nearest block above.
+                _ => {
+                    let near = |b: &Block| b.at.filter(|&(_, _, by)| by > y && by - y < 30.0).map(|(_, bx, _)| (bx - x).abs());
+                    let best = (0..part.body.len()).rev().filter_map(|i| near(&part.body[i]).map(|d| (i, d))).min_by(|a, b| a.1.total_cmp(&b.1));
+                    if let Some(b) = best.map(|(i, _)| i).or(part.body.len().checked_sub(1)).map(|i| &mut part.body[i]) {
+                        join(&mut b.en, &s);
+                    }
+                }
+            }
+            return;
+        }
+        part.body.push(Block { ja: Some(t), en: String::new(), at: Some((0, x, y)) });
+        self.slot = Slot::Block;
     }
 
     fn note_line(&mut self, t: Text, size: f32) {
@@ -1386,6 +1591,12 @@ pub fn parse(number: u32, topic_en: &str, title_en: &str, audio: Vec<AudioFile>,
         activities: b.activities,
         scripts: b.scripts,
         kanji: b.kanji,
+        kana: b.kana.map(|mut k| {
+            for (part, grids) in k.parts.iter_mut().zip(b.kana_grids) {
+                part.charts = grids.into_iter().map(KanaGrid::finish).collect();
+            }
+            k
+        }),
         notes: b.notes,
     }
 }
@@ -1396,6 +1607,24 @@ mod tests {
 
     fn text(s: &str) -> Text {
         Text { text: s.into(), ruby: vec![] }
+    }
+
+    #[test]
+    fn kana_chart_pairs_merged_romaji_and_lines_up_columns() {
+        let mut g = KanaGrid::default();
+        // `さしすせそ` and `ざじずぜぞ` share a row; `や ゆ よ` sits under the a, u and o columns.
+        for (y, s, x, w) in [(567.0, "さしすせそ", 112.0, 185.0), (567.0, "ざじずぜぞ", 369.0, 185.0), (404.0, "や", 112.0, 37.0), (404.0, "ゆ", 186.0, 37.0), (404.0, "よ", 259.0, 37.0)] {
+            g.cells.extend(kana_cells(s, x, w).into_iter().map(|(cx, c)| (y, cx, c)));
+        }
+        for r in ["sashisu", "se", "so", "za", "ji", "zu", "ze", "zo"] {
+            g.romaji(555.0, r);
+        }
+        g.romaji(392.0, "ya");
+        let rows: Vec<Vec<String>> = g.finish().rows.iter().map(|r| r.iter().map(|c| c.as_ref().map_or("·".into(), |c| format!("{}{}", c.kana, c.romaji))).collect()).collect();
+        assert_eq!(rows[0], ["さsa", "しshi", "すsu", "せse", "そso", "ざza", "じji", "ずzu", "ぜze", "ぞzo"]);
+        assert_eq!(rows[1], ["やya", "·", "ゆ", "·", "よ", "·", "·", "·", "·", "·"]);
+        let small = kana_cells("ぢゃ＊ヴァ", 0.0, 40.0);
+        assert_eq!((small[0].1.kana.as_str(), small[0].1.rare, small[1].1.kana.as_str()), ("ぢゃ", true, "ヴァ"));
     }
 
     #[test]
