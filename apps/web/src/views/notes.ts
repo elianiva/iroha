@@ -1,7 +1,7 @@
 import { Message } from '../app/state.ts'
 import { cn } from '@/lib/utils'
-import type { Note, Pair, RefSection } from '../data/types.ts'
-import { type Child, type Ctx, en, has, jp, plain } from '../ui/common.ts'
+import type { KanaCell, KanaChart, Note, Pair, RefSection } from '../data/types.ts'
+import { type Child, type Ctx, en, has, jp, plain, plays } from '../ui/common.ts'
 
 const badge = (label: string, h: Ctx['h']): Child => h.span([h.Class('note-label')], [label])
 
@@ -284,5 +284,100 @@ export const kanjiView = (c: Ctx): Child => {
         ],
       ),
     ],
+  )
+}
+
+/** The Starter kana pages: numbered parts with their charts, word lists and notes. */
+export const kanaView = (c: Ctx): Child => {
+  const { h, lesson } = c
+  const cell = (k: KanaCell | null, key: string): Child =>
+    k
+      ? h.td(
+          [h.Key(key), h.Class(cn('kana-cell', k.rare && 'is-rare'))],
+          [
+            h.span([h.Class('kana-char'), h.Lang('ja')], [k.kana]),
+            k.romaji ? h.span([h.Class('kana-romaji')], [k.romaji]) : h.empty,
+          ],
+        )
+      : h.td([h.Key(key), h.Class('kana-cell is-empty')], [])
+  const chart = (ch: KanaChart, key: string): Child =>
+    h.div(
+      [h.Key(key), h.Class('kana-chart')],
+      [
+        ch.title || ch.audio?.length
+          ? h.div(
+              [h.Class('kana-chart-head')],
+              [
+                ch.title
+                  ? h.h4(
+                      [],
+                      [
+                        ...jp(h, ch.title),
+                        ch.title_en ? h.span([h.Class('en')], [ch.title_en]) : h.empty,
+                      ],
+                    )
+                  : h.empty,
+                plays(c, ch.audio ?? []),
+              ],
+            )
+          : h.empty,
+        ch.rows.length === 1
+          ? h.ol(
+              [h.Class('kana-words')],
+              (ch.rows[0] ?? []).map((k, i) =>
+                k
+                  ? h.li(
+                      [h.Key(`${key}.${i}`)],
+                      [
+                        h.span([h.Class('kana-char'), h.Lang('ja')], [k.kana]),
+                        k.romaji ? h.span([h.Class('kana-romaji')], [k.romaji]) : h.empty,
+                      ],
+                    )
+                  : h.empty,
+              ),
+            )
+          : h.div(
+              [h.Class('kana-scroll')],
+              [
+                h.table(
+                  [h.Class('kana-table')],
+                  [
+                    h.tbody(
+                      [],
+                      ch.rows.map((r, i) =>
+                        h.tr(
+                          [h.Key(`${key}.${i}`)],
+                          r.map((k, j) => cell(k, `${key}.${i}.${j}`)),
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ],
+            ),
+      ],
+    )
+  return h.div(
+    [h.Class('study-body')],
+    (lesson.kana?.parts ?? []).map((p, i) =>
+      h.section(
+        [h.Key(`kana${i}`), h.Class('kana-part')],
+        [
+          h.h3(
+            [h.Class('kana-part-title')],
+            [h.span([h.Class('kana-part-no')], [String(p.number)]), ...jp(h, p.instruction)],
+          ),
+          en(h, p.instruction_en),
+          plays(c, p.audio ?? []),
+          ...p.charts.map((ch, j) => chart(ch, `kana${i}.c${j}`)),
+          ...(p.body ?? []).map((b, j) =>
+            h.div(
+              [h.Key(`kana${i}.b${j}`), h.Class('kana-note')],
+              [h.p([], jp(h, b.ja)), en(h, b.en)],
+            ),
+          ),
+        ],
+      ),
+    ),
   )
 }

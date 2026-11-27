@@ -31,7 +31,7 @@ const topBar = (
         [
           h.a(
             [
-              h.Href(lessonHref(lesson.number)),
+              h.Href(lessonHref(lesson.book, lesson.number)),
               h.Class('icon-btn'),
               h.AriaLabel(`Leave lesson ${lesson.number}`),
             ],
@@ -85,7 +85,11 @@ const complete = (model: Model, h: H, lesson: Lesson, activity: Activity, total:
         [
           h.a(
             [
-              h.Href(next ? lessonHref(lesson.number, next.id) : lessonHref(lesson.number)),
+              h.Href(
+                next
+                  ? lessonHref(lesson.book, lesson.number, next.id)
+                  : lessonHref(lesson.book, lesson.number),
+              ),
               h.Class('btn full'),
             ],
             [
@@ -99,7 +103,7 @@ const complete = (model: Model, h: H, lesson: Lesson, activity: Activity, total:
           ),
           next
             ? h.a(
-                [h.Href(lessonHref(lesson.number)), h.Class('btn ghost full')],
+                [h.Href(lessonHref(lesson.book, lesson.number)), h.Class('btn ghost full')],
                 [`Back to 第${lesson.number}課`],
               )
             : h.empty,

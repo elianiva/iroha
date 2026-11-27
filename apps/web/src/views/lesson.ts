@@ -3,7 +3,7 @@ import type { HtmlBuilder } from 'foldkit/html'
 import { ArrowLeft, ArrowRight, Check, TriangleAlert } from 'lucide'
 import { icon } from '@/lib/icons'
 import { cn } from '@/lib/utils'
-import { lessonQuery } from '../data/queries.ts'
+import { bookInfo, lessonQuery } from '../data/queries.ts'
 import type { BookIndex, Lesson, SectionInfo } from '../data/types.ts'
 import { Message, type Model } from '../app/state.ts'
 import { chapterClass } from '../ui/theme.ts'
@@ -11,7 +11,7 @@ import { type Child, type Ctx, jp, plain } from '../ui/common.ts'
 import { findLesson, lessonCode, lessonHref, sectionLabel, sectionsOf } from './lessonlinks.ts'
 import { isDone } from './path.ts'
 import { player } from './player.ts'
-import { kanjiView, noteCard } from './notes.ts'
+import { kanaView, kanjiView, noteCard } from './notes.ts'
 import { dialogueView } from './task.ts'
 
 type H = HtmlBuilder<Message>
@@ -49,10 +49,13 @@ const crumbs = (h: H, lesson: Lesson, current?: string): Child =>
   h.nav(
     [h.Class('crumbs'), h.AriaLabel('Breadcrumb')],
     [
-      h.a([h.Href('/')], ['Irodori']),
+      h.a([h.Href(`/${lesson.book}`)], [bookInfo(lesson.book)?.en ?? 'Irodori']),
       h.span([], ['/']),
       h.a(
-        [h.Href(lessonHref(lesson.number)), ...(current ? [] : [h.AriaCurrent('page')])],
+        [
+          h.Href(lessonHref(lesson.book, lesson.number)),
+          ...(current ? [] : [h.AriaCurrent('page')]),
+        ],
         [`第${lesson.number}課`],
       ),
       current ? h.span([], ['/']) : h.empty,
@@ -60,29 +63,34 @@ const crumbs = (h: H, lesson: Lesson, current?: string): Child =>
     ],
   )
 
-const sectionTitle = (h: H, s: SectionInfo): ReadonlyArray<Child> => {
-  if (s.kind === 'activity') return s.title ? jp(h, s.title) : [sectionLabel(s)]
-  return [
-    s.kind === 'kanji' ? '漢字のことば' : s.kind === 'grammar' ? '文法ノート' : '聴解スクリプト',
-  ]
+/** The study pages: their Japanese title, the hint on the hub, and the subtitle on the page. */
+const STUDY: Record<
+  Exclude<SectionInfo['kind'], 'activity'>,
+  { title: string; hint: string; sub: string }
+> = {
+  kanji: {
+    title: '漢字のことば',
+    hint: 'Kanji words and readings',
+    sub: 'Kanji words and reading practice',
+  },
+  kana: {
+    title: 'かなのことば',
+    hint: 'Kana charts and words',
+    sub: 'Kana charts, romaji and typing',
+  },
+  grammar: { title: '文法ノート', hint: 'Grammar and culture notes', sub: '' },
+  scripts: { title: '聴解スクリプト', hint: 'Listening scripts', sub: 'Listening scripts' },
 }
 
-const sectionHint = (s: SectionInfo): string => {
-  if (s.kind === 'activity') return s.can_do_en ?? 'Practice'
-  if (s.kind === 'kanji') return 'Kanji words and readings'
-  if (s.kind === 'grammar') return 'Grammar and culture notes'
-  return 'Listening scripts'
-}
+const sectionTitle = (h: H, s: SectionInfo): ReadonlyArray<Child> =>
+  s.kind === 'activity' ? (s.title ? jp(h, s.title) : [sectionLabel(s)]) : [STUDY[s.kind].title]
 
-const studyTitle = (s: SectionInfo): string =>
-  s.kind === 'kanji' ? '漢字のことば' : s.kind === 'grammar' ? '文法ノート' : '聴解スクリプト'
+const sectionHint = (s: SectionInfo): string =>
+  s.kind === 'activity' ? (s.can_do_en ?? 'Practice') : STUDY[s.kind].hint
 
-const studySub = (s: SectionInfo): string =>
-  s.kind === 'kanji'
-    ? 'Kanji words and reading practice'
-    : s.kind === 'scripts'
-      ? 'Listening scripts'
-      : ''
+const studyTitle = (s: SectionInfo): string => (s.kind === 'activity' ? '' : STUDY[s.kind].title)
+
+const studySub = (s: SectionInfo): string => (s.kind === 'activity' ? '' : STUDY[s.kind].sub)
 
 const hub = (
   model: Model,
@@ -138,7 +146,7 @@ const hub = (
           h.span([h.Class('lesson-count')], [`${doneCount} / ${sections.length}`]),
           next
             ? h.a(
-                [h.Href(lessonHref(lesson.number, next.id)), h.Class('btn')],
+                [h.Href(lessonHref(lesson.book, lesson.number, next.id)), h.Class('btn')],
                 [
                   allDone ? 'Review' : doneCount === 0 ? 'Start' : 'Continue',
                   icon(h, ArrowRight, 'size-4'),
@@ -155,7 +163,7 @@ const hub = (
           return h.a(
             [
               h.Key(s.id),
-              h.Href(lessonHref(lesson.number, s.id)),
+              h.Href(lessonHref(lesson.book, lesson.number, s.id)),
               h.AriaLabel(
                 `${sectionLabel(s)}: ${s.title ? plain(s.title) : sectionHint(s)}${done ? ', done' : current ? ', current' : ''}`,
               ),
@@ -204,38 +212,40 @@ const study = (
   const body =
     section.kind === 'kanji'
       ? kanjiView(c)
-      : section.kind === 'grammar'
-        ? h.div(
-            [],
-            lesson.notes.map((nt, i) => noteCard(c, nt, i)),
-          )
-        : h.div(
-            [h.Class('study-body')],
-            [
-              h.div(
-                [h.Class('scripts-head')],
-                [
-                  h.span(
-                    [h.Class('muted text-[0.78rem]')],
-                    [
-                      `${lesson.scripts.length} ${lesson.scripts.length === 1 ? 'script' : 'scripts'}`,
-                    ],
-                  ),
-                  h.button(
-                    [
-                      h.Type('button'),
-                      h.OnClick(Message.ToggledScripts()),
-                      h.Class('btn secondary sm'),
-                    ],
-                    [model.hideScripts ? 'Reveal all' : 'Blur scripts'],
-                  ),
-                ],
-              ),
-              ...lesson.scripts.map((d, i) =>
-                dialogueView(c, d, `script${i}`, true, `Dialogue ${i + 1}`),
-              ),
-            ],
-          )
+      : section.kind === 'kana'
+        ? kanaView(c)
+        : section.kind === 'grammar'
+          ? h.div(
+              [],
+              lesson.notes.map((nt, i) => noteCard(c, nt, i)),
+            )
+          : h.div(
+              [h.Class('study-body')],
+              [
+                h.div(
+                  [h.Class('scripts-head')],
+                  [
+                    h.span(
+                      [h.Class('muted text-[0.78rem]')],
+                      [
+                        `${lesson.scripts.length} ${lesson.scripts.length === 1 ? 'script' : 'scripts'}`,
+                      ],
+                    ),
+                    h.button(
+                      [
+                        h.Type('button'),
+                        h.OnClick(Message.ToggledScripts()),
+                        h.Class('btn secondary sm'),
+                      ],
+                      [model.hideScripts ? 'Reveal all' : 'Blur scripts'],
+                    ),
+                  ],
+                ),
+                ...lesson.scripts.map((d, i) =>
+                  dialogueView(c, d, `script${i}`, true, `Dialogue ${i + 1}`),
+                ),
+              ],
+            )
   return h.div(
     [h.Class('page narrow')],
     [
@@ -266,14 +276,22 @@ const study = (
             [
               h.a(
                 [
-                  h.Href(prev ? lessonHref(lesson.number, prev.id) : lessonHref(lesson.number)),
+                  h.Href(
+                    prev
+                      ? lessonHref(lesson.book, lesson.number, prev.id)
+                      : lessonHref(lesson.book, lesson.number),
+                  ),
                   h.Class('btn secondary'),
                 ],
                 [icon(h, ArrowLeft, 'size-4'), prev ? sectionLabel(prev) : `第${lesson.number}課`],
               ),
               h.a(
                 [
-                  h.Href(next ? lessonHref(lesson.number, next.id) : lessonHref(lesson.number)),
+                  h.Href(
+                    next
+                      ? lessonHref(lesson.book, lesson.number, next.id)
+                      : lessonHref(lesson.book, lesson.number),
+                  ),
                   h.Class('btn'),
                 ],
                 [next ? sectionLabel(next) : `第${lesson.number}課`, icon(h, ArrowRight, 'size-4')],
@@ -290,6 +308,7 @@ const study = (
 export const lessonPage = (
   model: Model,
   h: H,
+  book: string,
   index: BookIndex | undefined,
   n: number,
   current: string,
@@ -307,12 +326,12 @@ export const lessonPage = (
               [],
               [h.h2([], ['No such lesson']), h.p([], [`第${n}課 is not on this line guide.`])],
             ),
-            h.a([h.Href('/'), h.Class('btn')], ['Back to the line guide']),
+            h.a([h.Href(`/${book}`), h.Class('btn')], ['Back to the line guide']),
           ],
         ),
       ],
     )
-  const data = lessonQuery.read(model.lessons, { number: n })
+  const data = lessonQuery.read(model.lessons, { book, number: n })
   const colour = chapterClass(found?.chapter.number ?? 1)
   const code = found ? lessonCode(found.chapter, n) : ''
   return h.div(
@@ -339,7 +358,7 @@ export const lessonPage = (
                         h.p([], [`第${n}課 has no page called “${current}”.`]),
                       ],
                     ),
-                    h.a([h.Href(lessonHref(n)), h.Class('btn')], [`Back to 第${n}課`]),
+                    h.a([h.Href(lessonHref(book, n)), h.Class('btn')], [`Back to 第${n}課`]),
                   ],
                 ),
               ],

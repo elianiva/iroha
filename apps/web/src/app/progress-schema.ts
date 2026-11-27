@@ -9,6 +9,10 @@ export const Progress = Schema.Struct({
 })
 export type Progress = typeof Progress.Type
 
+/** A finished page, such as `elementary01/3.kanji`. */
+export const pageKey = (book: string, n: number, section: string): string =>
+  `${book}/${n}.${section}`
+
 export const emptyProgress: Progress = { done: [], xp: 0, streak: 0, lastDay: '' }
 
 const dayBefore = (day: string): string => {

@@ -14,8 +14,11 @@ export const LoadProgress = Command.define('LoadProgress', {
       if (typeof raw === 'object' && raw !== null) {
         const r = raw as Partial<Record<keyof Progress, unknown>>
         progress = {
+          // Keys saved before there were several books (`3.kanji`) belong to Elementary 1.
           done: Array.isArray(r.done)
-            ? r.done.filter((x): x is string => typeof x === 'string')
+            ? r.done
+                .filter((x): x is string => typeof x === 'string')
+                .map((x) => (x.includes('/') ? x : `elementary01/${x}`))
             : [],
           xp: typeof r.xp === 'number' ? r.xp : 0,
           streak: typeof r.streak === 'number' ? r.streak : 0,

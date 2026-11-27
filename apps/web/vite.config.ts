@@ -16,6 +16,7 @@ const MIME: Record<string, string> = {
   '.json': 'application/json',
   '.mp3': 'audio/mpeg',
   '.png': 'image/png',
+  '.jpg': 'image/jpeg',
   '.pdf': 'application/pdf',
 }
 

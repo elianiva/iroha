@@ -72,9 +72,12 @@ export const playButton = (c: Ctx, id: string, label?: string): Child => {
       h.Type('button'),
       h.AriaPressed(on ? 'true' : 'false'),
       h.AriaLabel(`${on ? 'Stop' : 'Play'} ${name}`),
-      h.OnClick(Msg.ClickedPlay({ id, url: lessonUrl(lesson.number, `audio/${file.file}`) }), {
-        propagation: 'Stop',
-      }),
+      h.OnClick(
+        Msg.ClickedPlay({ id, url: lessonUrl(lesson.book, lesson.number, `audio/${file.file}`) }),
+        {
+          propagation: 'Stop',
+        },
+      ),
       h.Class(cn('audio-btn', on && 'is-playing')),
     ],
     [icon(h, on ? Square : Play, 'size-3.5 fill-current'), name],

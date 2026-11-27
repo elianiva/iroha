@@ -1,8 +1,10 @@
 import type { LessonSummary, SectionInfo } from '../data/types.ts'
 import type { Model } from '../app/state.ts'
+import { pageKey } from '../app/progress-schema.ts'
+import { bookOf } from '../app/route.ts'
 
 export const isDone = (model: Model, n: number, section: string): boolean =>
-  model.progress.done.includes(`${n}.${section}`)
+  model.progress.done.includes(pageKey(bookOf(model.route) ?? '', n, section))
 
 /** How many pages of a lesson are finished, and how many it has. */
 export const lessonStats = (

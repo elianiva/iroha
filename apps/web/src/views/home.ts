@@ -18,6 +18,7 @@ const station = (
   lesson: LessonSummary,
   position: number,
   current: number | undefined,
+  book: string,
 ): Child => {
   const stats = lessonStats(model, lesson)
   const done = stats.done === stats.total && stats.total > 0
@@ -26,7 +27,7 @@ const station = (
   return h.a(
     [
       h.Key(`l${lesson.number}`),
-      h.Href(lessonHref(lesson.number)),
+      h.Href(lessonHref(book, lesson.number)),
       h.AriaLabel(
         `Lesson ${lesson.number}: ${lesson.title.en}, ${stats.done} of ${stats.total} pages${done ? ', complete' : here ? ', current' : ''}`,
       ),
@@ -92,7 +93,9 @@ export const homePage = (model: Model, h: H, index: BookIndex): Child => {
       ),
       h.a(
         [
-          h.Href(next ? lessonHref(next.n, next.s.id) : lessonHref(1)),
+          h.Href(
+            next ? lessonHref(index.book.id, next.n, next.s.id) : lessonHref(index.book.id, 1),
+          ),
           h.Class('btn'),
           h.AriaLabel(
             next && nextLesson
@@ -124,7 +127,9 @@ export const homePage = (model: Model, h: H, index: BookIndex): Child => {
         ),
         h.div(
           [h.Class('track'), h.Style({ '--n': String(chapter.lessons.length) })],
-          chapter.lessons.map((lesson, at) => station(h, model, chapter, lesson, at + 1, next?.n)),
+          chapter.lessons.map((lesson, at) =>
+            station(h, model, chapter, lesson, at + 1, next?.n, index.book.id),
+          ),
         ),
       ],
     )
@@ -132,7 +137,7 @@ export const homePage = (model: Model, h: H, index: BookIndex): Child => {
   return h.div(
     [h.Class('page')],
     [
-      h.h1([h.Class('sr-only')], ['Irodori Elementary 1 line guide']),
+      h.h1([h.Class('sr-only')], [`${index.book.title.en} line guide`]),
       departure,
       h.div(
         [h.Class('guide')],

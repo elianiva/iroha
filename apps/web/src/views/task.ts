@@ -65,7 +65,7 @@ const choiceRow = (c: Ctx, key: string, o: Choice, picked: boolean): Child =>
         [
           o.image
             ? c.h.img([
-                c.h.Src(lessonUrl(c.lesson.number, o.image)),
+                c.h.Src(lessonUrl(c.lesson.book, c.lesson.number, o.image)),
                 c.h.Alt(plain(o.ja)),
                 c.h.Loading('lazy'),
                 c.h.Class('choice-img'),
@@ -341,7 +341,7 @@ const pictures = (c: Ctx, t: Task, key: string): Child =>
           [
             o.image
               ? c.h.img([
-                  c.h.Src(lessonUrl(c.lesson.number, o.image)),
+                  c.h.Src(lessonUrl(c.lesson.book, c.lesson.number, o.image)),
                   c.h.Alt(plain(o.ja)),
                   c.h.Loading('lazy'),
                 ])

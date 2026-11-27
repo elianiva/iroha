@@ -122,6 +122,8 @@ export type Note = Readonly<{
 }>
 
 export type Lesson = Readonly<{
+  /** Added when the lesson loads: the book it belongs to. */
+  book: string
   number: number
   topic: Bilingual
   title: Bilingual
@@ -131,10 +133,34 @@ export type Lesson = Readonly<{
   activities: ReadonlyArray<Activity>
   scripts: ReadonlyArray<Dialogue>
   kanji: Readonly<{ words: ReadonlyArray<Text>; sentences: ReadonlyArray<Text> }>
+  /** Starter lessons 1 and 2 only: the hiragana or katakana pages. */
+  kana?: Kana
   notes: ReadonlyArray<Note>
 }>
 
-export type SectionKind = 'activity' | 'kanji' | 'grammar' | 'scripts'
+export type KanaCell = Readonly<{ kana: string; romaji?: string; rare?: boolean }>
+export type KanaChart = Readonly<{
+  title?: Text
+  title_en?: string
+  audio?: ReadonlyArray<string>
+  /** `null` is an empty cell, so the columns line up. A word list is one row. */
+  rows: ReadonlyArray<ReadonlyArray<KanaCell | null>>
+}>
+export type Kana = Readonly<{
+  script: string
+  parts: ReadonlyArray<
+    Readonly<{
+      number: number
+      instruction: Text
+      instruction_en: string
+      audio?: ReadonlyArray<string>
+      charts: ReadonlyArray<KanaChart>
+      body?: ReadonlyArray<Block>
+    }>
+  >
+}>
+
+export type SectionKind = 'activity' | 'kanji' | 'kana' | 'grammar' | 'scripts'
 export type SectionInfo = Readonly<{
   id: string
   kind: SectionKind

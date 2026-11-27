@@ -3,9 +3,9 @@ import { Command, type Runtime, type Update } from 'foldkit'
 import { UrlRequest, load, pushUrl } from 'foldkit/navigation'
 import { Url, toString as urlToString } from 'foldkit/url'
 import { indexQuery, lessonQuery } from '../data/queries.ts'
-import { AppRoute, urlToAppRoute } from './route.ts'
+import { AppRoute, bookOf, urlToAppRoute } from './route.ts'
 import { LoadProgress, SaveProgress } from './progress.ts'
-import { emptyProgress, finish } from './progress-schema.ts'
+import { emptyProgress, finish, pageKey } from './progress-schema.ts'
 import { Message, Model } from './state.ts'
 import { Schema } from 'effect'
 
@@ -76,17 +76,17 @@ const StopAudio = Command.define('StopAudio', {
 })
 
 const lessonOf = (route: AppRoute): number | undefined =>
-  AppRoute.match(route, {
-    Home: () => undefined,
-    Lesson: ({ number }) => number,
-    Section: ({ number }) => number,
-    NotFound: () => undefined,
-  })
+  route._tag === 'Lesson' || route._tag === 'Section' ? route.number : undefined
 
-/** A lesson loads once, when its page is first opened. */
+/** A book's index and a lesson load once, when a page of theirs is first opened. */
 const loadFor = (model: Model): Return => {
+  const book = bookOf(model.route)
+  if (book === undefined) return { model }
   const n = lessonOf(model.route)
-  return n === undefined ? { model } : lessons.loadIfMissing(model, { number: n })
+  const withIndex = index.loadIfMissing(model, { book })
+  return n === undefined
+    ? withIndex
+    : then(withIndex, (m) => lessons.loadIfMissing(m, { book, number: n }))
 }
 
 /** Runs `next` on the model `first` returned, and keeps both Commands. */
@@ -113,7 +113,7 @@ export const init: Runtime.RoutingApplicationInit<Model, Message> = (url) => {
     checked: [],
     revealed: [],
   })
-  return then(then(index.loadIfMissing(model), loadFor), (next) => ({
+  return then(loadFor(model), (next) => ({
     model: next,
     commands: [LoadProgress()],
   }))
@@ -189,7 +189,7 @@ export const update = (model: Model, message: Message): Return =>
       if (next < total || model.route._tag !== 'Section')
         return { model: { ...model, unit: next, earned: 0 } }
       // The last exercise: the page is done, and the first time it earns XP and extends the streak.
-      const page = `${model.route.number}.${model.route.section}`
+      const page = pageKey(model.route.book, model.route.number, model.route.section)
       const progress = finish(model.progress, page, total * 2, model.today)
       const earned = progress === model.progress ? 0 : total * 2
       if (progress === model.progress) return { model: { ...model, unit: next, earned } }
@@ -203,7 +203,7 @@ export const update = (model: Model, message: Message): Return =>
         return { model }
       const progress = finish(
         model.progress,
-        `${model.route.number}.${model.route.section}`,
+        pageKey(model.route.book, model.route.number, model.route.section),
         5,
         model.today,
       )
@@ -221,10 +221,12 @@ export const update = (model: Model, message: Message): Return =>
       },
     }),
     ClickedRetry: () => {
+      const book = bookOf(model.route)
       const n = lessonOf(model.route)
+      if (book === undefined) return { model }
       return n === undefined
-        ? index.revalidateOrLoad(model)
-        : lessons.revalidateOrLoad(model, { number: n })
+        ? index.revalidateOrLoad(model, { book })
+        : lessons.revalidateOrLoad(model, { book, number: n })
     },
   })
 

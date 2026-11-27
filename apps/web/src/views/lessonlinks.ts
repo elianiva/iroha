@@ -1,7 +1,7 @@
 import type { BookIndex, Chapter, Lesson, LessonSummary, SectionInfo } from '../data/types.ts'
 
-export const lessonHref = (n: number, section?: string): string =>
-  section ? `/lesson/${n}/${section}` : `/lesson/${n}`
+export const lessonHref = (book: string, n: number, section?: string): string =>
+  section ? `/${book}/lesson/${n}/${section}` : `/${book}/lesson/${n}`
 
 /** The pages of a lesson, from the lesson itself so a page never lists what it cannot show. */
 export const sectionsOf = (lesson: Lesson): ReadonlyArray<SectionInfo> => [
@@ -13,6 +13,7 @@ export const sectionsOf = (lesson: Lesson): ReadonlyArray<SectionInfo> => [
     can_do_en: a.can_do_en,
   })),
   ...(lesson.kanji.words.length ? [{ id: 'kanji', kind: 'kanji' } as const] : []),
+  ...(lesson.kana?.parts.length ? [{ id: 'kana', kind: 'kana' } as const] : []),
   ...(lesson.notes.length ? [{ id: 'grammar', kind: 'grammar' } as const] : []),
   ...(lesson.scripts.length ? [{ id: 'scripts', kind: 'scripts' } as const] : []),
 ]
@@ -22,9 +23,11 @@ export const sectionLabel = (s: SectionInfo): string =>
     ? `Activity ${s.id.replace('activity-', '')}`
     : s.kind === 'kanji'
       ? '漢字'
-      : s.kind === 'grammar'
-        ? 'Grammar'
-        : 'Scripts'
+      : s.kind === 'kana'
+        ? 'かな'
+        : s.kind === 'grammar'
+          ? 'Grammar'
+          : 'Scripts'
 
 export const findLesson = (
   index: BookIndex,
