@@ -391,6 +391,133 @@ fn matrix(ls: &[&RLine]) -> Option<(Vec<String>, Vec<MatrixRow>)> {
     Some((columns, rows))
 }
 
+/// A table with English column headings over pattern cells, such as the ナ- and イ-adjective forms:
+/// rows by word class and polarity, plus an `example` column that lists words for each class.
+/// Returns the columns, the rows, the word lists as a grid, and the footnotes.
+fn headed(ls: &[&RLine]) -> Option<(Vec<String>, Vec<MatrixRow>, Vec<Vec<Block>>, Option<Block>)> {
+    let head_like = |l: &RLine| (9.0..9.5).contains(&l.size) && l.x > 190.0 && is_latin(&l.t);
+    let top = ls.iter().filter(|l| head_like(l)).map(|l| l.y).fold(f32::MIN, f32::max);
+    let mut heads: Vec<&&RLine> = ls.iter().filter(|l| head_like(l) && (l.y - top).abs() < 3.0).collect();
+    heads.sort_by(|a, b| a.x.total_cmp(&b.x));
+    if heads.len() < 2 {
+        return None;
+    }
+    let left = heads[0].x - 30.0;
+    let col = |l: &RLine| heads.iter().rposition(|h| l.x >= h.x - 30.0);
+    let words_col = heads.iter().position(|h| plain(&h.t) == "example");
+    let is_pat = |l: &RLine| l.size >= 10.0 && matches!(l.t.text.trim_start_matches('（').chars().next(), Some('N' | 'Ｎ' | 'ナ' | 'イ' | 'V'));
+    // Patterns that start left of the first heading belong to a table laid out some other way.
+    if ls.iter().any(|l| is_pat(l) && l.x < left) {
+        return None;
+    }
+    let mut tops: Vec<f32> = ls.iter().filter(|l| col(l) == Some(0) && is_pat(l) && !l.t.text.starts_with('（')).map(|l| l.y).collect();
+    tops.sort_by(|a, b| b.total_cmp(a));
+    let label = |l: &RLine| l.x < left && (9.0..9.5).contains(&l.size) && !l.t.text.starts_with('*');
+    let is_pol = |l: &RLine| matches!(plain(&l.t).as_str(), "affirmative" | "negative");
+    let pol: Vec<&&RLine> = ls.iter().filter(|l| label(l) && is_pol(l)).collect();
+    if tops.len() < 2 || pol.len() < 2 {
+        return None;
+    }
+    // Word classes can be printed in two pieces on one baseline (`ナ` `-adjective`).
+    let mut cls: Vec<&&RLine> = ls.iter().filter(|l| label(l) && !is_pol(l)).collect();
+    cls.sort_by(|a, b| b.y.total_cmp(&a.y));
+    let mut classes: Vec<(f32, Vec<&&RLine>)> = Vec::new();
+    for l in cls {
+        match classes.last_mut() {
+            Some((y, g)) if (*y - l.y).abs() < 3.0 => g.push(l),
+            _ => classes.push((l.y, vec![l])),
+        }
+    }
+    let classes: Vec<(f32, String)> = classes
+        .into_iter()
+        .map(|(y, mut g)| {
+            g.sort_by(|a, b| a.x.total_cmp(&b.x));
+            (y, g.iter().map(|l| l.t.text.trim()).collect())
+        })
+        .collect();
+    let foot = ls.iter().filter(|l| l.x < left && l.t.text.starts_with('*')).map(|l| l.y).fold(f32::MIN, f32::max);
+    // A row runs from just above its first pattern to just above the next row's first pattern.
+    let row_of = |l: &RLine| (l.y < top - 3.0 && l.y > foot + 3.0).then(|| tops.iter().rposition(|t| l.y <= t + 3.0)).flatten();
+    let near = |y: f32, set: &[(f32, String)]| set.iter().min_by(|a, b| (a.0 - y).abs().total_cmp(&(b.0 - y).abs())).map(|c| c.1.clone()).unwrap_or_default();
+    let pols: Vec<(f32, String)> = pol.iter().map(|l| (l.y, plain(&l.t))).collect();
+
+    let mut rows = Vec::new();
+    let mut words: Vec<(String, Vec<(f32, Text)>)> = classes.iter().map(|c| (c.1.clone(), vec![])).collect();
+    for k in 0..tops.len() {
+        let in_row: Vec<&&RLine> = ls.iter().filter(|l| row_of(l) == Some(k) && l.x >= left).collect();
+        let ys: Vec<f32> = in_row.iter().filter(|l| col(l) != words_col).map(|l| l.y).collect();
+        let mid = ys.iter().sum::<f32>() / ys.len().max(1) as f32;
+        let class = near(mid, &classes);
+        let mut add_word = |y: f32, t: Text| {
+            if let Some(w) = words.iter_mut().find(|w| w.0 == class) {
+                w.1.push((y, t));
+            }
+        };
+        let mut cells = Vec::new();
+        for c in (0..heads.len()).filter(|&c| Some(c) != words_col) {
+            let mut cell: Vec<&&RLine> = in_row.iter().copied().filter(|l| col(l) == Some(c)).collect();
+            cell.sort_by(|a, b| b.y.total_cmp(&a.y).then(a.x.total_cmp(&b.x)));
+            let (mut pattern, mut ex, mut note, mut en) = (Text::default(), Text::default(), Text::default(), String::new());
+            for l in cell {
+                let sep = |t: &Text, next: &Text, between: &str| if t.is_empty() || next.text.starts_with('（') { String::new() } else { between.to_string() };
+                if is_pat(l) {
+                    pattern.push(&Text { text: sep(&pattern, &l.t, " "), ruby: vec![] });
+                    pattern.push(&l.t);
+                } else if is_latin(&l.t) {
+                    join(&mut en, &l.t.text);
+                } else if let Some(stop) = l.t.text.chars().position(|c| c == '。') {
+                    // A word from the example column can run into the note on the same baseline.
+                    let rest = l.t.slice(stop + 1, l.t.len());
+                    if !rest.is_empty() {
+                        add_word(l.y, rest);
+                    }
+                    note.push(&l.t.slice(0, stop + 1));
+                } else {
+                    ex.push(&Text { text: sep(&ex, &l.t, "、"), ruby: vec![] });
+                    ex.push(&l.t);
+                }
+            }
+            let ja = if ex.is_empty() { note } else { ex };
+            let example = (!ja.is_empty() || !en.is_empty()).then(|| Block { ja: (!ja.is_empty()).then_some(ja), en, at: None });
+            cells.push(MatrixCell { pattern, example });
+        }
+        for l in in_row.iter().filter(|l| words_col.is_some() && col(l) == words_col && l.size >= 10.0) {
+            add_word(l.y, l.t.clone());
+        }
+        rows.push(MatrixRow { class, polarity: near(mid, &pols), cells });
+    }
+    let columns = heads.iter().enumerate().filter(|(c, _)| Some(*c) != words_col).map(|(_, h)| h.t.text.trim().to_string()).collect();
+    let mut grid: Vec<Vec<Block>> = Vec::new();
+    for (class, mut list) in words.into_iter().filter(|w| !w.1.is_empty()) {
+        list.sort_by(|a, b| b.0.total_cmp(&a.0));
+        let mut ja = Text::default();
+        for (_, w) in list {
+            if !ja.is_empty() {
+                ja.push(&Text { text: "、".into(), ruby: vec![] });
+            }
+            ja.push(&w);
+        }
+        grid.push(vec![Block { ja: Some(Text { text: class, ruby: vec![] }), ..Default::default() }, Block { ja: Some(ja), ..Default::default() }]);
+    }
+    if let (false, Some(c)) = (grid.is_empty(), words_col) {
+        grid.insert(0, vec![Block::default(), Block { ja: Some(Text { text: heads[c].t.text.trim().to_string(), ruby: vec![] }), ..Default::default() }]);
+    }
+    let mut footnote = Block::default();
+    for l in ls.iter().filter(|l| l.y <= foot + 3.0) {
+        if l.size >= 9.0 {
+            join(&mut footnote.en, &l.t.text);
+        } else {
+            let ja = footnote.ja.get_or_insert_with(Text::default);
+            if !ja.is_empty() {
+                ja.push(&Text { text: " ".into(), ruby: vec![] });
+            }
+            ja.push(&l.t);
+        }
+    }
+    let footnote = (footnote.ja.is_some() || !footnote.en.is_empty()).then_some(footnote);
+    Some((columns, rows, grid, footnote))
+}
+
 /// Numbered example sentences under a bracket heading (`［ あげる・くれる ］`), with their English.
 fn sentences(ls: &[&RLine]) -> (Vec<GroupSentence>, Vec<usize>) {
     let mut idx: Vec<usize> = (0..ls.len()).filter(|&i| ls[i].x < 140.0 || ls[i].size < 7.5).collect();
@@ -433,6 +560,10 @@ pub fn sections(lines: &[RLine]) -> Vec<RefSection> {
         .into_iter()
         .filter(|(h, ls)| h.is_some() || !ls.is_empty())
         .map(|(h, ls)| {
+            let title = h.map(|h| h.t.clone()).unwrap_or_default();
+            if let Some((matrix_columns, matrix, grid, footnote)) = headed(&ls) {
+                return RefSection { title, matrix_columns, matrix, grid, footnote, ..Default::default() };
+            }
             let top = ls.iter().filter(|l| header.contains(&plain(&l.t).as_str())).map(|l| l.y).fold(f32::MIN, f32::max);
             let has_table = top > f32::MIN;
             let foot = ls.iter().position(|l| plain(&l.t).starts_with('＊') && l.y < top);
@@ -478,7 +609,7 @@ pub fn sections(lines: &[RLine]) -> Vec<RefSection> {
                 _ => (vec![], intro),
             };
             RefSection {
-                title: h.map(|h| h.t.clone()).unwrap_or_default(),
+                title,
                 intro: bilingual(&intro),
                 groups: if has_table && by_conjugation { groups(&body) } else { vec![] },
                 rules,
