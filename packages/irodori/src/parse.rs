@@ -1514,7 +1514,15 @@ fn word_table(task: &mut Task) {
         .map(|b| split_cells(b.ja.as_ref().unwrap()).iter().filter_map(split_term).collect::<Vec<_>>())
         .collect();
     if merged.iter().zip(&cells).all(|(m, b)| !m.is_empty() && m.len() == split_cells(b.ja.as_ref().unwrap()).len()) {
-        table.rows = merged;
+        // Cells on one baseline are one printed row, such as counters set in two columns (1–5, 6–10).
+        let mut last: Option<(usize, f32, f32)> = None;
+        for (m, b) in merged.into_iter().zip(&cells) {
+            match (table.rows.last_mut(), last, b.at) {
+                (Some(row), Some(p), Some(a)) if p.0 == a.0 && (p.2 - a.2).abs() < 4.0 => row.extend(m),
+                _ => table.rows.push(m),
+            }
+            last = b.at;
+        }
     } else if columns >= 2 && cells.len() % columns == 0 {
         for chunk in cells.chunks(columns) {
             let mut it = chunk.iter().map(|b| b.ja.clone().unwrap());
