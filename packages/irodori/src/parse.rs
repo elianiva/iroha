@@ -11,6 +11,8 @@ static ID_ONLY: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^\d\d-\d\d$").un
 static ACTIVITY: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^(\d+)\.").unwrap());
 static TASK: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^[(（]\s*(\d+)\s*[)）]\s*").unwrap());
 static CAN_DO: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^(\d\d)(\D.*)?$").unwrap());
+/// A named speaker label at the start of a note example, `店員：`.
+static NAMED: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^([^\x00-\x7f：\s]{1,4})\s*：\s*").unwrap());
 /// A numbered step on the kana pages: `1聞いて言いましょう。`.
 static KANA_PART: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^(\d)\s*(\S)").unwrap());
 /// One romaji syllable: consonants up to a vowel, or a final `n`.
@@ -65,6 +67,8 @@ fn speaker_of(l: &Line) -> Option<(String, usize)> {
 
 fn items(pages: &[Vec<Line>]) -> Vec<Item> {
     let mut out = Vec::new();
+    // Grammar notes come last. Their examples are read line by line, so turns there are not grouped.
+    let mut notes_from: Option<(usize, f32)> = None;
     for page in pages {
         let page: Vec<Line> = page.iter().flat_map(split_id).collect();
         let mut lines: Vec<&Line> = page
@@ -88,12 +92,16 @@ fn items(pages: &[Vec<Line>]) -> Vec<Item> {
                 lines.swap(i, i + 1);
             }
         }
+        if notes_from.is_none() {
+            notes_from = lines.iter().find(|l| l.size > 12.0 && l.text.starts_with(|c: char| ('\u{278a}'..='\u{2793}').contains(&c) || ('\u{2776}'..='\u{277f}').contains(&c))).map(|l| (l.page, l.y));
+        }
+        let in_notes = |l: &Line| notes_from.is_some_and(|(p, y)| l.page > p || l.y <= y);
         // The PDF often pads the label (`Ａ ：`), so look past blanks.
         // Named speakers only count when the page has several of them, so a stray `例：` is not a turn.
         let named_ok = lines.iter().filter(|l| speaker_of(l).is_some_and(|(n, _)| !matches!(n.as_str(), "Ａ" | "Ｂ" | "Ｃ"))).count() >= 3;
-        let is_named = |l: &Line| named_ok && speaker_of(l).is_some_and(|(n, _)| !matches!(n.as_str(), "Ａ" | "Ｂ" | "Ｃ"));
+        let is_named = |l: &Line| named_ok && !in_notes(l) && speaker_of(l).is_some_and(|(n, _)| !matches!(n.as_str(), "Ａ" | "Ｂ" | "Ｃ"));
         // Grammar-note examples are set smaller (8.9pt) and are read as note lines.
-        let is_turn = |l: &Line| speaker_of(l).is_some_and(|(n, _)| matches!(n.as_str(), "Ａ" | "Ｂ" | "Ｃ")) || is_named(l);
+        let is_turn = |l: &Line| (!in_notes(l) && speaker_of(l).is_some_and(|(n, _)| matches!(n.as_str(), "Ａ" | "Ｂ" | "Ｃ"))) || is_named(l);
         let ids: Vec<(f32, f32, String)> = lines
             .iter()
             .filter(|l| ID_ONLY.is_match(l.text.trim()))
@@ -672,16 +680,26 @@ impl Builder {
         // `［例］▶①Ａ：…` opens an example; later `Ｂ：…` lines are its turns, English lines their glosses.
         let c = EXAMPLE.captures(&s).unwrap();
         let marker = s.contains('▶') || s.starts_with('［');
-        let speaker = c.get(2).map(|m| match m.as_str() {
+        let mut speaker = c.get(2).map(|m| match m.as_str() {
             "Ａ" => "A".to_string(),
             "Ｂ" => "B".to_string(),
             _ => "C".to_string(),
         });
-        if marker || (speaker.is_some() && slot == Slot::Example) {
-            let turn = ExTurn { speaker, ja: t.slice(ci(&s, c.get(3).unwrap().start()), t.len()), en: String::new() };
+        let mut at = ci(&s, c.get(3).unwrap().start());
+        // A named speaker, `客：あれは…`, as Starter prints its examples.
+        if let (None, true, Some(n)) = (&speaker, marker || slot == Slot::Example, NAMED.captures(c.get(3).unwrap().as_str())) {
+            speaker = Some(n[1].to_string());
+            at += n[0].chars().count();
+        }
+        // An `Ａ：` turn outside an example starts one, as when the `▶` marker is drawn, not typed.
+        let opens = marker || (slot != Slot::Example && c.get(2).is_some_and(|m| m.as_str() == "Ａ"));
+        if opens || (speaker.is_some() && slot == Slot::Example) {
+            let ja = t.slice(at, t.len());
+            // Starter sets the `▶` on a line of its own above the first turn.
+            let turns = if ja.text.trim().is_empty() { vec![] } else { vec![ExTurn { speaker, ja, en: String::new() }] };
             match note.examples.last_mut() {
-                Some(e) if !marker => e.turns.push(turn),
-                _ => note.examples.push(Example { label: c.get(1).map(|m| m.as_str().to_string()), turns: vec![turn] }),
+                Some(e) if !opens => e.turns.extend(turns),
+                _ => note.examples.push(Example { label: c.get(1).map(|m| m.as_str().to_string()), turns }),
             }
             self.slot = Slot::Example;
             return;
@@ -1646,6 +1664,10 @@ pub fn parse(number: u32, topic_en: &str, title_en: &str, audio: Vec<AudioFile>,
     for idx in 0..b.notes.len() {
         let lines: Vec<_> = b.ref_lines.iter().filter(|(i, _)| *i == idx).map(|(_, l)| crate::reference::RLine { t: l.t.clone(), ..*l }).collect();
         b.notes[idx].sections = crate::reference::sections(&lines);
+    }
+    // A `▶` with nothing after it opens no example.
+    for note in &mut b.notes {
+        note.examples.retain(|e| !e.turns.is_empty());
     }
     // Each English explanation is followed by its Japanese bullet in the same order.
     for note in &mut b.notes {
