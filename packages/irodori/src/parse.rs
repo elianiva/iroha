@@ -484,6 +484,7 @@ impl Builder {
             return;
         }
         if size > 14.0 && (s.contains("ひらがなのことば") || s.contains("カタカナのことば")) {
+            self.flush_mono();
             self.mode = Mode::Kana;
             self.slot = Slot::None;
             let script = if s.contains("ひらがな") { "hiragana" } else { "katakana" };
@@ -491,6 +492,7 @@ impl Builder {
             return;
         }
         if s.contains("漢字のことば") && size > 14.0 {
+            self.flush_mono();
             self.mode = Mode::Kanji;
             self.slot = Slot::None;
             return;
@@ -537,7 +539,7 @@ impl Builder {
                 if ID.is_match(&id) && id.chars().count() == 5 {
                     self.flush_mono();
                     self.mono = Some(Dialogue { audio: Some(id), turns: vec![] });
-                } else if let (Some(m), true) = (self.mono.as_mut(), (9.0..11.0).contains(&size) && x > 150.0) {
+                } else if let (Some(m), true) = (self.mono.as_mut(), x > 150.0 && ((9.0..11.0).contains(&size) || (11.0..13.0).contains(&size) && t.text.chars().any(|c| crate::layout::is_kanji(c) || ('\u{3041}'..='\u{30fa}').contains(&c)))) {
                     m.turns.push(Turn { speaker: String::new(), text: t });
                 }
             }
