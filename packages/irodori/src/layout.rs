@@ -220,6 +220,89 @@ pub fn extract_images(path: &str, dir: &std::path::Path) -> anyhow::Result<Vec<c
             let b = img.bbox().copied().unwrap_or(pdf_oxide::geometry::Rect { x: 0.0, y: 0.0, width: 0.0, height: 0.0 });
             out.push(crate::model::Image { page: p + 1, file: format!("images/{file}"), width: img.width(), height: img.height(), x: b.x, y: b.y, w: b.width, h: b.height });
         }
+        merge_pieces(&doc, p, dir, &mut out)?;
     }
     Ok(out)
+}
+
+/// Pieces of one drawing that touch: at least this many make a drawing cut into pieces.
+const PIECES: usize = 5;
+/// Only pieces smaller than this, in points, join a group, so a large picture never bridges two drawings.
+const PIECE_MAX: f32 = 50.0;
+/// Render scale for merged drawings, in pixels per point.
+const SCALE: f32 = 2.0;
+
+/// Some drawings are stored as many small pieces (a sushi plate as 200 strokes). Pieces whose boxes
+/// touch are grouped; a group of `PIECES` or more is replaced by one picture of that page region.
+fn merge_pieces(doc: &PdfDocument, p: usize, dir: &std::path::Path, out: &mut Vec<crate::model::Image>) -> anyhow::Result<()> {
+    let start = out.iter().position(|i| i.page == p + 1).unwrap_or(out.len());
+    let page = &out[start..];
+    let touch = |a: &crate::model::Image, b: &crate::model::Image| {
+        a.x <= b.x + b.w + 1.0 && b.x <= a.x + a.w + 1.0 && a.y <= b.y + b.h + 1.0 && b.y <= a.y + a.h + 1.0
+    };
+    // Union-find over the images of this page.
+    let mut root: Vec<usize> = (0..page.len()).collect();
+    fn find(root: &mut [usize], i: usize) -> usize {
+        if root[i] != i {
+            root[i] = find(root, root[i]);
+        }
+        root[i]
+    }
+    for i in 0..page.len() {
+        for j in i + 1..page.len() {
+            let small = |k: usize| page[k].w.max(page[k].h) < PIECE_MAX;
+            if small(i) && small(j) && touch(&page[i], &page[j]) {
+                let (a, b) = (find(&mut root, i), find(&mut root, j));
+                root[a] = b;
+            }
+        }
+    }
+    let mut groups: Vec<Vec<usize>> = Vec::new();
+    for i in 0..page.len() {
+        let r = find(&mut root, i);
+        match groups.iter_mut().find(|g| find(&mut root, g[0]) == r) {
+            Some(g) => g.push(i),
+            None => groups.push(vec![i]),
+        }
+    }
+    groups.retain(|g| g.len() >= PIECES);
+    if groups.is_empty() {
+        return Ok(());
+    }
+
+    let opts = pdf_oxide::rendering::RenderOptions::with_dpi((72.0 * SCALE) as u32).as_raw();
+    let shot = pdf_oxide::rendering::PageRenderer::new(opts).render_page(doc, p)?;
+    let Some(full) = image::RgbaImage::from_raw(shot.width, shot.height, shot.data) else { return Ok(()) };
+    let page_h = full.height() as f32 / SCALE;
+
+    let mut merged = Vec::new();
+    let mut drop = vec![false; page.len()];
+    for (k, g) in groups.iter().enumerate() {
+        let x0 = g.iter().map(|&i| page[i].x).fold(f32::MAX, f32::min);
+        let y0 = g.iter().map(|&i| page[i].y).fold(f32::MAX, f32::min);
+        let x1 = g.iter().map(|&i| page[i].x + page[i].w).fold(f32::MIN, f32::max);
+        let y1 = g.iter().map(|&i| page[i].y + page[i].h).fold(f32::MIN, f32::max);
+        // PDF y grows upwards; the raster's grows downwards.
+        let (px, py) = ((x0 * SCALE).max(0.0) as u32, ((page_h - y1) * SCALE).max(0.0) as u32);
+        let (pw, ph) = (((x1 - x0) * SCALE) as u32, ((y1 - y0) * SCALE) as u32);
+        let (pw, ph) = (pw.min(full.width().saturating_sub(px)), ph.min(full.height().saturating_sub(py)));
+        if pw == 0 || ph == 0 {
+            continue;
+        }
+        let file = format!("p{:02}_drawing{}.png", p + 1, k + 1);
+        image::imageops::crop_imm(&full, px, py, pw, ph).to_image().save(dir.join(&file))?;
+        for &i in g {
+            drop[i] = true;
+            let _ = std::fs::remove_file(dir.join(page[i].file.trim_start_matches("images/")));
+        }
+        merged.push(crate::model::Image { page: p + 1, file: format!("images/{file}"), width: pw, height: ph, x: x0, y: y0, w: x1 - x0, h: y1 - y0 });
+    }
+    let mut i = 0;
+    out.retain(|_| {
+        let keep = i < start || !drop[i - start];
+        i += 1;
+        keep
+    });
+    out.extend(merged);
+    Ok(())
 }
