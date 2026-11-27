@@ -17,12 +17,13 @@ content_type() {
     *.json) echo application/json ;;
     *.mp3) echo audio/mpeg ;;
     *.png) echo image/png ;;
+    *.jpg) echo image/jpeg ;;
     *) echo application/octet-stream ;;
   esac
 }
 
 cd "$root"
-find . -type f \( -name '*.json' -o -name '*.mp3' -o -name '*.png' \) | sed 's|^\./||' | sort | while read -r file; do
+find . -type f \( -name '*.json' -o -name '*.mp3' -o -name '*.png' -o -name '*.jpg' \) | sed 's|^\./||' | sort | while read -r file; do
   pnpm dlx wrangler@latest r2 object put "$bucket/$file" --file "$file" --content-type "$(content_type "$file")" --remote >/dev/null
   echo "uploaded $file"
 done

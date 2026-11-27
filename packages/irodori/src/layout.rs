@@ -205,8 +205,17 @@ pub fn extract_images(path: &str, dir: &std::path::Path) -> anyhow::Result<Vec<c
                 continue;
             }
             n += 1;
-            let file = format!("p{:02}_{n}.png", p + 1);
-            img.save_as_png(dir.join(&file))?;
+            let mut file = format!("p{:02}_{n}.png", p + 1);
+            // Some JPEGs claim CMYK but hold fewer channels, so the PNG conversion fails; keep the JPEG as is.
+            // Raw samples that do not fill the stated size cannot be read at all, so skip them.
+            if let Err(e) = img.save_as_png(dir.join(&file)) {
+                let pdf_oxide::extractors::ImageData::Jpeg(bytes) = img.data() else {
+                    eprintln!("skipped image {n} on page {}: {e}", p + 1);
+                    continue;
+                };
+                file = format!("p{:02}_{n}.jpg", p + 1);
+                std::fs::write(dir.join(&file), bytes)?;
+            }
             let b = img.bbox().copied().unwrap_or(pdf_oxide::geometry::Rect { x: 0.0, y: 0.0, width: 0.0, height: 0.0 });
             out.push(crate::model::Image { page: p + 1, file: format!("images/{file}"), width: img.width(), height: img.height(), x: b.x, y: b.y, w: b.width, h: b.height });
         }
