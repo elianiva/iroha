@@ -146,6 +146,9 @@ pub struct Activity {
     pub number: u32,
     pub title: Text,
     pub can_do_id: String,
+    /// CEFR level, such as `A2`; only the pre-intermediate book prints one.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub level: String,
     pub can_do: Text,
     pub can_do_en: String,
     pub steps: Vec<Step>,

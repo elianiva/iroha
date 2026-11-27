@@ -11,6 +11,8 @@ static ID_ONLY: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^\d\d-\d\d$").un
 static ACTIVITY: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^(\d+)\.").unwrap());
 static TASK: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^[(（]\s*(\d+)\s*[)）]\s*").unwrap());
 static CAN_DO: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^(\d\d)(\D.*)?$").unwrap());
+/// The CEFR level printed beside a can-do statement in the pre-intermediate book.
+static LEVEL: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^([AB][12])(?:\s+|$|[^\x00-\x7f])").unwrap());
 static EXAMPLE: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"^(?:［\s*例\s*］)?\s*(?:▶)?\s*([①-⑩])?\s*(?:([Ａ-Ｃ])\s*：)?\s*(.*)$").unwrap()
 });
@@ -567,6 +569,20 @@ impl Builder {
         // The can-do statement may wrap, with its id on a line of its own in between.
         if slot == Slot::CanDo {
             if let (Mode::Activity, Some(act)) = (self.mode, self.activities.last_mut()) {
+                let (t, s) = match LEVEL.captures(&s) {
+                    Some(c) => {
+                        act.level = c[1].to_string();
+                        let after = &s[c.get(1).unwrap().end()..];
+                        let start = ci(&s, s.len() - after.trim_start().len());
+                        let rest = t.slice(start, t.len());
+                        let s = rest.text.clone();
+                        (rest, s)
+                    }
+                    None => (t, s),
+                };
+                if s.trim().is_empty() {
+                    return;
+                }
                 if let Some(c) = CAN_DO.captures(&s) {
                     act.can_do_id = c[1].to_string();
                     join(&mut act.can_do_en, c.get(2).map_or("", |m| m.as_str()));
