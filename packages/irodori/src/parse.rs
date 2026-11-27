@@ -239,6 +239,9 @@ struct Builder {
     kana_grids: Vec<Vec<KanaGrid>>,
     /// Track ids printed above the next kana chart.
     kana_ids: Vec<String>,
+    /// A task label printed alone, `(2)`, with its page and baseline: its instruction may follow
+    /// on the same baseline, or it labels an answer row in a picture.
+    bare_task: Option<(Text, usize, f32)>,
 }
 
 /// A kana chart while it is read: each cell with its baseline and centre.
@@ -729,6 +732,14 @@ impl Builder {
         let line_w = self.line_w;
         let slot = self.slot;
 
+        if let Some((label, page, y)) = self.bare_task.take() {
+            if page == at.0 && (y - at.1).abs() <= 3.0 && (10.0..=11.6).contains(&size) && !s.starts_with("にことば") {
+                let mut head = label;
+                head.push(&t);
+                return self.activity_line(head, 10.8, x, at);
+            }
+        }
+
         // Step heading, such as `1会話を聞きましょう。`.
         let mut chars = s.chars();
         if (11.5..=12.0).contains(&size)
@@ -751,6 +762,11 @@ impl Builder {
                 let ids: Vec<String> = ID.find_iter(&s).map(|m| m.as_str().to_string()).collect();
                 let ranged = !ids.is_empty() && s.contains('～');
                 let instruction = strip_ids(&t.slice(end, t.len()));
+                // A full-width `（1）` alone is a blank heading that `fix_blank_heading` rebuilds.
+                if instruction.text.trim().is_empty() && !s.starts_with('（') {
+                    self.bare_task = Some((t.slice(0, end), at.0, at.1));
+                    return;
+                }
                 let task = Task {
                     number: c[1].parse().unwrap_or(0),
                     instruction,
@@ -768,6 +784,23 @@ impl Builder {
                     step.tasks.push(task);
                     self.slot = Slot::Instr;
                 }
+                return;
+            }
+        }
+
+        // A task instruction can wrap onto 10.3pt lines; furigana that lost its base sits between them.
+        if slot == Slot::Instr && size < 6.0 {
+            return;
+        }
+        // A `にことば…` tail is the blank heading `fix_blank_heading` rebuilds.
+        if slot == Slot::Instr && (10.0..10.6).contains(&size) && !is_en(&t) && !s.starts_with("にことば") {
+            if let Some(task) = self.task().filter(|t| !t.instruction.text.is_empty() && !t.instruction.text.trim_end().ends_with(['。', '？', '！', '?', '!'])) {
+                for id in ID.find_iter(&s) {
+                    if !task.audio.iter().any(|a| a == id.as_str()) {
+                        task.audio.push(id.as_str().to_string());
+                    }
+                }
+                task.instruction.push(&strip_ids(&t));
                 return;
             }
         }
@@ -1068,6 +1101,20 @@ fn classify(t: &Task) -> &'static str {
         "answer"
     } else if s.contains("聞きましょう") {
         "listen"
+    } else if s.contains("確認しましょう") {
+        "vocab"
+    } else if s.contains("練習") {
+        "practice"
+    } else if s.contains("投稿") || s.contains("送りましょう") {
+        "write"
+    } else if ["誘いましょう", "紹介しましょう", "質問しましょう", "言いましょう", "決めましょう"].iter().any(|w| s.contains(w)) {
+        "speak"
+    } else if s.contains("引きましょう") || s.contains("指しましょう") {
+        "mark"
+    } else if ["検索", "探しましょう", "絞り込", "注文", "見ましょう"].iter().any(|w| s.contains(w)) {
+        "read"
+    } else if s.contains("ましたか") || s.contains("でしたか") {
+        "answer"
     } else {
         ""
     }
@@ -1334,6 +1381,21 @@ fn fold_instruction(task: &mut Task) {
     task.instruction_en = b.en;
 }
 
+/// An instruction broken around boxed labels (`形に注目して、[会話1]と…`) lands in the body.
+/// Its first lines, up to the end of the sentence, become the instruction.
+fn instruction_from_body(task: &mut Task) {
+    if task.number == 0 || !task.instruction.text.trim().is_empty() {
+        return;
+    }
+    let Some(end) = task.body.iter().take(3).position(|b| b.ja.as_ref().is_some_and(|t| t.text.trim_end().ends_with(['。', '？']))) else { return };
+    for b in task.body.drain(..=end) {
+        if let Some(ja) = b.ja {
+            task.instruction.push(&ja);
+        }
+        join(&mut task.instruction_en, &b.en);
+    }
+}
+
 /// Turns `川野：…` lines (a script printed with names, not A/B) into a dialogue.
 fn named_dialogue(task: &mut Task) {
     let colon = |b: &Block| {
@@ -1442,6 +1504,7 @@ fn finish(task: &mut Task, last: &mut Vec<Choice>, scripts: &[Dialogue]) {
     named_dialogue(task);
     fold_instruction(task);
     fix_blank_heading(task);
+    instruction_from_body(task);
     task.kind = classify(task).into();
     if matches!(task.kind.as_str(), "choose" | "mark" | "note" | "answer" | "write" | "") {
         extract_grid(task);
