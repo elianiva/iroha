@@ -74,15 +74,16 @@ pub fn read_pages(path: &str) -> anyhow::Result<Vec<Vec<Line>>> {
         let pieces = doc
             .extract_spans(p)?
             .into_iter()
-            .filter(|s| !s.text.trim().is_empty())
             .map(|s| Piece {
-                text: s.text,
+                // Some fonts map spacers to control codes (`• \x07映像`); read them as tabs, one for one.
+                text: s.text.chars().map(|c| if c.is_control() { '\t' } else { c }).collect(),
                 x: s.bbox.x,
                 y: s.bbox.y,
                 w: s.bbox.width,
                 size: s.font_size,
                 char_widths: s.char_widths,
             })
+            .filter(|p| !p.text.trim().is_empty())
             .collect();
         pages.push(build_lines(p + 1, pieces));
     }
