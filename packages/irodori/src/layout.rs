@@ -63,6 +63,11 @@ pub fn is_kana(c: char) -> bool {
     matches!(c, '\u{3040}'..='\u{30ff}' | ' ' | '\u{3000}')
 }
 
+/// A character furigana can sit over: kanji, or a capital in an acronym such as `SNS` (エスエヌエス).
+fn is_base(c: char) -> bool {
+    is_kanji(c) || c.is_ascii_uppercase()
+}
+
 pub fn is_kanji(c: char) -> bool {
     matches!(c, '\u{4e00}'..='\u{9fff}' | '々')
 }
@@ -128,7 +133,7 @@ fn is_ruby(r: &Piece, all: &[Piece]) -> bool {
     r.text.chars().all(is_kana)
         && all.iter().any(|b| {
             b.size >= r.size * 1.35
-                && b.text.chars().any(is_kanji)
+                && b.text.chars().any(is_base)
                 && b.y < r.y
                 && r.y - b.y < b.size * 1.3
                 && r.x < b.right()
@@ -156,19 +161,20 @@ fn attach(page: usize, group: Vec<Piece>, ruby: &[Piece]) -> Line {
             continue;
         }
         let rc = r.x + r.w / 2.0;
-        // Nearest kanji, then widen to the adjacent kanji the reading spans.
+        // Nearest kanji or capital, then widen to the adjacent ones of the same kind the reading spans.
         let Some(seed) = (0..chars.len())
-            .filter(|&i| is_kanji(chars[i]))
+            .filter(|&i| is_base(chars[i]))
             .min_by(|&a, &b| (centres[a] - rc).abs().total_cmp(&(centres[b] - rc).abs()))
         else {
             continue;
         };
         let (mut s, mut e) = (seed, seed + 1);
-        let covers = |i: usize| centres[i] >= r.x - 1.0 && centres[i] <= r.right() + 1.0;
-        while s > 0 && is_kanji(chars[s - 1]) && covers(s - 1) {
+        let kind = is_kanji(chars[seed]);
+        let covers = |i: usize| is_base(chars[i]) && is_kanji(chars[i]) == kind && centres[i] >= r.x - 1.0 && centres[i] <= r.right() + 1.0;
+        while s > 0 && covers(s - 1) {
             s -= 1;
         }
-        while e < chars.len() && is_kanji(chars[e]) && covers(e) {
+        while e < chars.len() && covers(e) {
             e += 1;
         }
         found.push(Ruby {

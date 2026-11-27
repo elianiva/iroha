@@ -747,7 +747,7 @@ impl Builder {
         if (11.5..=12.0).contains(&size)
             && x < 100.0
             && chars.next().is_some_and(|c| c.is_ascii_digit())
-            && chars.find(|c| *c != ' ').is_some_and(|c| !c.is_ascii())
+            && chars.find(|c| *c != ' ').is_some_and(|c| !c.is_ascii() || c.is_ascii_uppercase())
         {
             let number = s.chars().next().unwrap().to_digit(10).unwrap();
             if let Some(steps) = self.steps() {
@@ -826,7 +826,16 @@ impl Builder {
                 }
                 if let Some(c) = CAN_DO.captures(&s) {
                     act.can_do_id = c[1].to_string();
-                    join(&mut act.can_do_en, c.get(2).map_or("", |m| m.as_str()));
+                    let rest = t.slice(2, t.len());
+                    // The id line can also hold the start of the Japanese statement, which wraps above it.
+                    if rest.text.chars().any(|c| crate::layout::is_kanji(c) || ('\u{3041}'..='\u{30fa}').contains(&c)) {
+                        let (mut ja, en) = rest.split_en();
+                        ja.push(&act.can_do);
+                        act.can_do = ja;
+                        join(&mut act.can_do_en, en.as_deref().unwrap_or(""));
+                    } else {
+                        join(&mut act.can_do_en, c.get(2).map_or("", |m| m.as_str()));
+                    }
                 } else if is_en(&t) {
                     join(&mut act.can_do_en, &s);
                 } else if act.can_do.is_empty() {
