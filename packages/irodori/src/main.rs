@@ -17,32 +17,55 @@ struct Cli {
     cmd: Cmd,
 }
 
+/// Which book to work on, and where its lessons live.
+#[derive(clap::Args)]
+struct BookArgs {
+    #[arg(long, value_enum, default_value_t = site::Book::Elementary01)]
+    book: site::Book,
+    /// Defaults to `data/<book>`.
+    #[arg(long)]
+    out: Option<PathBuf>,
+}
+
+impl BookArgs {
+    fn out(&self) -> PathBuf {
+        self.out.clone().unwrap_or_else(|| PathBuf::from("data").join(self.book.id()))
+    }
+
+    fn pdf(&self, number: u32) -> PathBuf {
+        self.out().join(format!("L{number:02}")).join(self.book.pdf_name(number))
+    }
+}
+
 #[derive(Subcommand)]
 enum Cmd {
     /// List the lessons on the download page.
-    List,
+    List {
+        #[command(flatten)]
+        book: BookArgs,
+    },
     /// Download a lesson's PDF and audio, then write its lesson.json.
     Lesson {
         number: u32,
-        #[arg(long, default_value = "data/elementary01")]
-        out: PathBuf,
+        #[command(flatten)]
+        book: BookArgs,
     },
     /// Write an interactive index.html next to a lesson's lesson.json.
     Html {
         number: u32,
-        #[arg(long, default_value = "data/elementary01")]
-        out: PathBuf,
+        #[command(flatten)]
+        book: BookArgs,
     },
     /// List PDF lines whose text is missing from lesson.json, to find what the parser drops.
     Coverage {
         number: u32,
-        #[arg(long, default_value = "data/elementary01")]
-        out: PathBuf,
+        #[command(flatten)]
+        book: BookArgs,
     },
     /// Write index.json, the catalog of every parsed lesson grouped into chapters.
     Index {
-        #[arg(long, default_value = "data/elementary01")]
-        out: PathBuf,
+        #[command(flatten)]
+        book: BookArgs,
     },
     /// Print the layout lines of a PDF, with furigana as {reading|base}.
     Dump { pdf: PathBuf },
@@ -53,22 +76,22 @@ enum Cmd {
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
     match Cli::parse().cmd {
-        Cmd::List => {
-            for l in site::Site::new()?.lessons().await? {
+        Cmd::List { book } => {
+            for l in site::Site::new()?.lessons(book.book).await? {
                 println!("{:>2}  {} / {}  {}", l.number, l.topic, l.title, l.pdf_url);
             }
         }
-        Cmd::Lesson { number, out } => {
+        Cmd::Lesson { number, book } => {
             let site = site::Site::new()?;
             let meta = site
-                .lessons()
+                .lessons(book.book)
                 .await?
                 .into_iter()
                 .find(|l| l.number == number)
                 .with_context(|| format!("lesson {number} not on the index page"))?;
-            let dir = out.join(format!("L{number:02}"));
+            let dir = book.out().join(format!("L{number:02}"));
 
-            let pdf = dir.join(format!("Y_L{number:02}.pdf"));
+            let pdf = book.pdf(number);
             site.fetch(&meta.pdf_url, &pdf).await?;
 
             let audio = site.audio(&meta).await?;
@@ -86,19 +109,20 @@ async fn main() -> anyhow::Result<()> {
             std::fs::write(&json, serde_json::to_string_pretty(&lesson)?)?;
             println!("wrote {}", json.display());
         }
-        Cmd::Coverage { number, out } => {
-            let dir = out.join(format!("L{number:02}"));
+        Cmd::Coverage { number, book } => {
+            let dir = book.out().join(format!("L{number:02}"));
             let json: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(dir.join("lesson.json"))?)?;
-            let pdf = dir.join(format!("Y_L{number:02}.pdf"));
+            let pdf = book.pdf(number);
             coverage::report(&json, &layout::read_pages(pdf.to_str().context("path")?)?);
         }
-        Cmd::Index { out } => {
-            let n = catalog::write(&out)?;
+        Cmd::Index { book } => {
+            let out = book.out();
+            let n = catalog::write(&out, book.book)?;
             println!("wrote {} ({n} lessons)", out.join("index.json").display());
         }
-        Cmd::Html { number, out } => {
-            let dir = out.join(format!("L{number:02}"));
-            let json = std::fs::read_to_string(dir.join("lesson.json")).with_context(|| format!("run `irodori lesson {number}` first"))?;
+        Cmd::Html { number, book } => {
+            let dir = book.out().join(format!("L{number:02}"));
+            let json = std::fs::read_to_string(dir.join("lesson.json")).with_context(|| format!("run `irodori lesson {number} --book {}` first", book.book.id()))?;
             // `</script>` inside the data would end the tag early.
             let page = include_str!("../viewer.html").replace("/*DATA*/", &json.replace("</", "<\\/"));
             std::fs::write(dir.join("index.html"), page)?;

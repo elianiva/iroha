@@ -8,7 +8,51 @@ use std::time::Duration;
 use url::Url;
 
 const BASE: &str = "https://www.irodori.jpf.go.jp";
-const INDEX: &str = "/en/elementary01/pdf.html";
+
+/// One Irodori textbook. Each has its own download page and file-name prefix.
+#[derive(Debug, Clone, Copy, clap::ValueEnum)]
+pub enum Book {
+    Starter,
+    Elementary01,
+    Elementary02,
+    PreIntermediate,
+}
+
+impl Book {
+    /// The path segment the site uses, also the data directory and the web app's book id.
+    pub fn id(self) -> &'static str {
+        match self {
+            Book::Starter => "starter",
+            Book::Elementary01 => "elementary01",
+            Book::Elementary02 => "elementary02",
+            Book::PreIntermediate => "pre-intermediate",
+        }
+    }
+
+    /// The file-name prefix, as in `Y_L01.pdf`.
+    pub fn prefix(self) -> &'static str {
+        match self {
+            Book::Starter => "X",
+            Book::Elementary01 => "Y",
+            Book::Elementary02 => "Z",
+            Book::PreIntermediate => "ZZ",
+        }
+    }
+
+    pub fn title(self) -> (&'static str, &'static str) {
+        match self {
+            Book::Starter => ("いろどり 入門", "Irodori Starter"),
+            Book::Elementary01 => ("いろどり 初級1", "Irodori Elementary 1"),
+            Book::Elementary02 => ("いろどり 初級2", "Irodori Elementary 2"),
+            Book::PreIntermediate => ("いろどり 初中級", "Irodori Pre-intermediate"),
+        }
+    }
+
+    pub fn pdf_name(self, number: u32) -> String {
+        format!("{}_L{number:02}.pdf", self.prefix())
+    }
+}
+
 /// The site answers 403 to default HTTP client user agents.
 const USER_AGENT: &str = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130 Safari/537.36";
 const DELAY: Duration = Duration::from_millis(400);
@@ -41,10 +85,10 @@ impl Site {
         Ok(res)
     }
 
-    pub async fn lessons(&self) -> anyhow::Result<Vec<LessonMeta>> {
+    pub async fn lessons(&self, book: Book) -> anyhow::Result<Vec<LessonMeta>> {
         let base = Url::parse(BASE)?;
-        let html = self.get(&base.join(INDEX)?).await?.text().await?;
-        parse_index(&html, &base)
+        let html = self.get(&base.join(&format!("/en/{}/pdf.html", book.id()))?).await?.text().await?;
+        parse_index(&html, &base, book)
     }
 
     pub async fn audio(&self, lesson: &LessonMeta) -> anyhow::Result<Vec<AudioFile>> {
@@ -69,7 +113,7 @@ impl Site {
     }
 }
 
-pub fn parse_index(html: &str, base: &Url) -> anyhow::Result<Vec<LessonMeta>> {
+pub fn parse_index(html: &str, base: &Url, book: Book) -> anyhow::Result<Vec<LessonMeta>> {
     let doc = Html::parse_document(html);
     let sel = |s: &str| Selector::parse(s).expect("valid selector");
     let (item, topic, heading, link) = (
@@ -89,7 +133,7 @@ pub fn parse_index(html: &str, base: &Url) -> anyhow::Result<Vec<LessonMeta>> {
                 .find(|h| h.contains(needle))
                 .map(|h| base.join(h))
         };
-        let pdf = href(&format!("/pdf/Y_L{number:02}.pdf")).context("lesson PDF link")??;
+        let pdf = href(&format!("/pdf/{}", book.pdf_name(number))).context("lesson PDF link")??;
         let page = href(&format!("lesson{number:02}.html")).context("lesson audio link")??;
         lessons.push(LessonMeta {
             number,

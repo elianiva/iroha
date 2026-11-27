@@ -1,6 +1,7 @@
 //! Builds `index.json`, the catalog the web app loads first: lessons grouped into chapters by topic.
 
 use serde_json::{Value, json};
+use crate::site::Book;
 use std::path::Path;
 
 fn count(v: &Value, key: &str) -> usize {
@@ -8,7 +9,7 @@ fn count(v: &Value, key: &str) -> usize {
 }
 
 /// Reads every `LNN/lesson.json` under `root` and writes `root/index.json`.
-pub fn write(root: &Path) -> anyhow::Result<usize> {
+pub fn write(root: &Path, book: Book) -> anyhow::Result<usize> {
     let mut lessons: Vec<Value> = Vec::new();
     for n in 1..=99 {
         let path = root.join(format!("L{n:02}/lesson.json"));
@@ -38,8 +39,9 @@ pub fn write(root: &Path) -> anyhow::Result<usize> {
         }
     }
 
+    let (ja, en) = book.title();
     let index = json!({
-        "book": { "id": "elementary01", "title": { "ja": "いろどり 初級1", "en": "Irodori Elementary 1" } },
+        "book": { "id": book.id(), "title": { "ja": ja, "en": en } },
         "chapters": chapters,
     });
     std::fs::write(root.join("index.json"), serde_json::to_string_pretty(&index)?)?;
